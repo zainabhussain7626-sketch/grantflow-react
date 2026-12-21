@@ -1,0 +1,39 @@
+// Proposals, submission, review, decision, award letter
+const {db,now,J,hash,check,sign,audit,ROLES,err,wrap,authm,need,express}=require('../core');
+const {total,view,compliance,getP}=require('../services/proposalService');
+const router=express.Router();
+router.get('/api/proposals',authm,wrap((q,s)=>{let rows=db.prepare('SELECT p.*,c.title call_title,u.name owner FROM proposals p LEFT JOIN calls c ON c.id=p.call_id LEFT JOIN users u ON u.id=p.owner_id ORDER BY p.id DESC').all();
+const r=q.user.role;if(r==='researcher')rows=rows.filter(x=>x.owner_id===q.user.id);
+if(r==='reviewer'){const ids=db.prepare("SELECT proposal_id,data FROM items WHERE kind='review'").all().filter(i=>J(i.data).reviewer_id===q.user.id).map(i=>i.proposal_id);rows=rows.filter(x=>ids.includes(x.id));rows.forEach(x=>{if(db.prepare('SELECT blind FROM calls WHERE id=?').get(x.call_id)?.blind)x.owner='Hidden'})}
+rows.forEach(x=>x.total=total(J(x.budget)));s.json(rows)}));
+router.get('/api/proposals/:id',authm,wrap((q,s)=>{const p=getP(q,s);if(p)s.json(view(p,q.user))}));
+router.post('/api/proposals',authm,need('researcher'),wrap((q,s)=>{const b=q.body;if(!b.title||!b.call_id)return err(s,400,'Choose a funding call and enter a title.');
+const id=db.prepare('INSERT INTO proposals(call_id,owner_id,title,abstract,objectives,methodology,timeline,outcomes,budget,docs,team,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').run(b.call_id,q.user.id,b.title,b.abstract||'',b.objectives||'',b.methodology||'',b.timeline||'',b.outcomes||'','{}','[]','[]',now()).lastInsertRowid;audit(q.user,'create','proposal #'+id,b.title);s.json({id})}));
+router.put('/api/proposals/:id',authm,wrap((q,s)=>{const p=getP(q,s);if(!p)return;if(p.owner_id!==q.user.id&&q.user.role!=='admin')return err(s,403,'Only the owner can edit.');
+if(!['draft','revision'].includes(p.status)&&!['awarded'].includes(p.status))return err(s,409,'This proposal is locked while it is in review.');const b=q.body;
+for(const k of['title','abstract','objectives','methodology','timeline','outcomes'])if(b[k]!==undefined)db.prepare(`UPDATE proposals SET ${k}=? WHERE id=?`).run(b[k],p.id);
+for(const k of['budget','docs','team'])if(b[k]!==undefined){db.prepare(`UPDATE proposals SET ${k}=? WHERE id=?`).run(JSON.stringify(b[k]),p.id);if(k==='budget')audit(q.user,'budget change','proposal #'+p.id,JSON.stringify(b[k]))}
+s.json({ok:1})}));
+router.post('/api/proposals/:id/submit',authm,wrap((q,s)=>{const p=getP(q,s);if(!p)return;if(!['draft','revision'].includes(p.status))return err(s,409,'Already submitted.');
+const call=db.prepare('SELECT * FROM calls WHERE id=?').get(p.call_id);const v=view(p,q.user),bad=v.compliance.checks.filter(c=>!c.ok);
+if(bad.length)return err(s,422,'Fix before submitting: '+bad.map(c=>c.t).join('; ')+'.');if(call.deadline<now().slice(0,10))return err(s,422,'The call deadline has passed.');
+db.prepare("UPDATE proposals SET status='pending_approval' WHERE id=?").run(p.id);audit(q.user,'submit','proposal #'+p.id,p.title);s.json({ok:1})}));
+router.post('/api/proposals/:id/approve',authm,need('supervisor'),wrap((q,s)=>{const p=getP(q,s);if(!p||p.status!=='pending_approval')return err(s,409,'Not waiting for approval.');const ok=q.body.approve!==false;
+db.prepare('UPDATE proposals SET status=?,note=? WHERE id=?').run(ok?'in_review':'revision',q.body.note||'',p.id);audit(q.user,ok?'approve':'return','proposal #'+p.id,q.body.note);s.json({ok:1})}));
+router.get('/api/proposals/:id/suggest',authm,need(),wrap((q,s)=>{const p=getP(q,s);if(!p)return;const words=new Set((p.title+' '+p.abstract+' '+p.objectives+' '+p.methodology).toLowerCase().match(/[a-z]{4,}/g)||[]);
+s.json(db.prepare("SELECT id,name,department,expertise FROM users WHERE role='reviewer'").all().map(u=>{const k=(u.expertise||'').toLowerCase().split(/[,\s]+/).filter(x=>x.length>2);const m=k.filter(x=>[...words].some(w=>w.startsWith(x.slice(0,5))));return{...u,matches:m,score:m.length}}).sort((a,b)=>b.score-a.score))}));
+router.get('/api/proposals/:id/similarity',authm,need('supervisor','reviewer'),wrap((q,s)=>{const p=getP(q,s);if(!p)return;const t=x=>new Set((x||'').toLowerCase().match(/[a-z]{4,}/g)||[]),a=t(p.abstract+' '+p.methodology);
+s.json({note:'Placeholder: word-overlap check. Replace simCheck() in server.js with a plagiarism API such as iThenticate.',matches:db.prepare('SELECT id,title,abstract,methodology FROM proposals WHERE id!=?').all(p.id).map(o=>{const b=t(o.abstract+' '+o.methodology),i=[...a].filter(x=>b.has(x)).length;return{id:o.id,title:o.title,similarity:Math.round(100*i/(a.size+b.size-i||1))}}).sort((x,y)=>y.similarity-x.similarity).slice(0,5)})}));
+router.post('/api/proposals/:id/assign',authm,need(),wrap((q,s)=>{const p=getP(q,s);if(!p)return;const r=db.prepare("SELECT * FROM users WHERE id=? AND role='reviewer'").get(q.body.reviewer_id);if(!r)return err(s,400,'Choose a reviewer.');
+if(r.id===p.owner_id)return err(s,400,'A reviewer cannot review their own proposal.');if(db.prepare("SELECT data FROM items WHERE kind='review' AND proposal_id=?").all(p.id).some(i=>J(i.data).reviewer_id===r.id))return err(s,409,'Already assigned.');
+db.prepare("INSERT INTO items(kind,proposal_id,user_id,data,status,created) VALUES('review',?,?,?,'assigned',?)").run(p.id,q.user.id,JSON.stringify({reviewer_id:r.id}),now());audit(q.user,'assign reviewer','proposal #'+p.id,r.name);s.json({ok:1})}));
+router.post('/api/proposals/:id/review',authm,need('reviewer'),wrap((q,s)=>{const p=getP(q,s);if(!p)return;const it=db.prepare("SELECT * FROM items WHERE kind='review' AND proposal_id=?").all(p.id).find(i=>J(i.data).reviewer_id===q.user.id);if(!it)return err(s,403,'Not assigned.');
+const b=q.body;if(b.coi){db.prepare("UPDATE items SET status='declined',data=? WHERE id=?").run(JSON.stringify({reviewer_id:q.user.id,coi:true,comment:b.comment||'Conflict of interest declared'}),it.id);audit(q.user,'declare COI','proposal #'+p.id);return s.json({ok:1})}
+const sc=b.scores||{},vals=Object.values(sc).map(Number);if(!vals.length||vals.some(x=>!(x>=1&&x<=10)))return err(s,400,'Score every criterion from 1 to 10.');
+const avg=+(vals.reduce((a,x)=>a+x,0)/vals.length).toFixed(2);db.prepare("UPDATE items SET status='scored',data=? WHERE id=?").run(JSON.stringify({reviewer_id:q.user.id,scores:sc,avg,comment:b.comment||''}),it.id);audit(q.user,'score','proposal #'+p.id,'avg '+avg);s.json({ok:1})}));
+router.post('/api/proposals/:id/decision',authm,need(),wrap((q,s)=>{const p=getP(q,s);if(!p)return;const{decision,amount,note}=q.body;if(!['awarded','rejected','revision'].includes(decision))return err(s,400,'Choose a decision.');
+if(p.status!=='in_review')return err(s,409,'Only proposals in review can be decided.');const tot=total(J(p.budget)),amt=decision==='awarded'?(+amount||tot):0;if(amt>tot)return err(s,400,'Award cannot exceed the requested budget.');
+db.prepare('UPDATE proposals SET status=?,awarded=?,note=? WHERE id=?').run(decision,amt,note||'',p.id);audit(q.user,'decision '+decision,'proposal #'+p.id,'amount '+amt);s.json({ok:1})}));
+router.get('/api/proposals/:id/award-letter',authm,wrap((q,s)=>{const p=getP(q,s);if(!p||p.status!=='awarded'&&p.status!=='closed')return err(s,409,'No award for this proposal.');const o=db.prepare('SELECT name FROM users WHERE id=?').get(p.owner_id);
+s.type('html').send(`<!doctype html><meta charset=utf-8><title>Award letter</title><body style="font:16px/1.7 Georgia,serif;max-width:640px;margin:60px auto"><h1>Award letter</h1><p>Dear ${o.name},</p><p>We are pleased to confirm that your proposal <b>${p.title.replace(/</g,'&lt;')}</b> has been awarded <b>$${p.awarded.toLocaleString()}</b>.</p><p>Funds are released by installment against approved milestones. Ethics approval is required before any human-participant work begins. Please acknowledge this funding in every publication.</p><p>Research Office<br>${new Date().toDateString()}</p><button onclick=print()>Print</button></body>`)}));
+module.exports=router;

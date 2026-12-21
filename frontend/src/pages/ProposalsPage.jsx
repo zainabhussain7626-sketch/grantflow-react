@@ -1,0 +1,3 @@
+import {useEffect} from 'react';import {useDispatch,useSelector} from 'react-redux';import {fetchProposals} from '../features/proposals/proposalsSlice';import {Band,Skeleton,Err} from '../components/ui';import ProposalTable from '../features/proposals/ProposalTable';
+export default function ProposalsPage(){const d=useDispatch(),{list,listStatus}=useSelector(s=>s.proposals);useEffect(()=>{d(fetchProposals())},[d]);
+return <><Band img="proposals" title="Proposals" sub="Drafts, reviews and awards"/><div className="pad page"><div className="card">{listStatus==='loading'?<Skeleton/>:listStatus==='error'?<Err/>:<ProposalTable rows={list}/>}</div></div></>}

@@ -1,0 +1,3 @@
+import {useNavigate} from 'react-router-dom';import {Empty,Pill} from '../../components/ui';import {money} from '../../utils/format';
+export default function ProposalTable({rows}){const nav=useNavigate();if(!rows.length)return <Empty title="No proposals yet" text="Start from an open funding call."/>;
+return <div className="tw"><table><thead><tr><th>Title</th><th>Call</th><th>Owner</th><th>Budget</th><th>Status</th></tr></thead><tbody>{rows.map(p=><tr key={p.id} className="link" tabIndex={0} onClick={()=>nav('/proposals/'+p.id)} onKeyDown={e=>e.key==='Enter'&&nav('/proposals/'+p.id)}><td>{p.title}</td><td>{p.call_title}</td><td>{p.owner}</td><td>{money(p.total)}</td><td><Pill s={p.status}/></td></tr>)}</tbody></table></div>}

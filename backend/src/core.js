@@ -1,0 +1,24 @@
+// Shared setup: environment, SQLite connection, schema, token helpers, auth middleware
+const fs=require('fs'),path=require('path'),crypto=require('crypto');
+const ENVF=require('path').join(__dirname,'..','.env');if(fs.existsSync(ENVF))fs.readFileSync(ENVF,'utf8').split('\n').forEach(l=>{const m=l.match(/^\s*([A-Z_]+)\s*=\s*(.*)$/);if(m&&!process.env[m[1]])process.env[m[1]]=m[2]});
+const express=require('express'),Database=require('better-sqlite3');
+const SECRET=process.env.SESSION_SECRET||'dev-secret',PORT=process.env.PORT||3000;
+const dbf=path.resolve(__dirname,'..',process.env.DB_FILE||'data/grantflow.db');fs.mkdirSync(path.dirname(dbf),{recursive:true});
+const db=new Database(dbf);db.pragma('journal_mode=WAL');
+db.exec(`CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,name TEXT,email TEXT UNIQUE,pass TEXT,role TEXT,department TEXT,expertise TEXT,history TEXT);
+CREATE TABLE IF NOT EXISTS calls(id INTEGER PRIMARY KEY,title TEXT,area TEXT,description TEXT,eligibility TEXT,ceiling REAL,deadline TEXT,docs TEXT,criteria TEXT,blind INTEGER DEFAULT 0,status TEXT DEFAULT 'open');
+CREATE TABLE IF NOT EXISTS proposals(id INTEGER PRIMARY KEY,call_id INTEGER,owner_id INTEGER,title TEXT,abstract TEXT,objectives TEXT,methodology TEXT,timeline TEXT,outcomes TEXT,budget TEXT,docs TEXT,team TEXT,status TEXT DEFAULT 'draft',awarded REAL DEFAULT 0,note TEXT,created TEXT);
+CREATE TABLE IF NOT EXISTS items(id INTEGER PRIMARY KEY,kind TEXT,proposal_id INTEGER,user_id INTEGER,data TEXT,status TEXT,created TEXT);
+CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,user_id INTEGER,user TEXT,action TEXT,entity TEXT,detail TEXT,created TEXT);`);
+const now=()=>new Date().toISOString(),J=s=>{try{return JSON.parse(s)}catch{return null}};
+const hash=(p,s=crypto.randomBytes(8).toString('hex'))=>s+':'+crypto.scryptSync(p,s,32).toString('hex');
+const check=(p,h)=>{const[s]=h.split(':');return crypto.timingSafeEqual(Buffer.from(hash(p,s)),Buffer.from(h))};
+const sign=id=>{const b=Buffer.from(JSON.stringify({id,exp:Date.now()+864e5*7})).toString('base64url');return b+'.'+crypto.createHmac('sha256',SECRET).update(b).digest('base64url')};
+const verify=t=>{const[b,s]=(t||'').split('.');if(!b||!s)return null;const e=crypto.createHmac('sha256',SECRET).update(b).digest('base64url');if(e!==s)return null;const p=J(Buffer.from(b,'base64url').toString());return p&&p.exp>Date.now()?p.id:null};
+const audit=(u,a,e,d)=>db.prepare('INSERT INTO audit(user_id,user,action,entity,detail,created) VALUES(?,?,?,?,?,?)').run(u?u.id:null,u?u.name+' ('+u.role+')':'system',a,e,d||'',now());
+const ROLES=['researcher','supervisor','reviewer','ethics','finance','admin'];
+const err=(res,c,m)=>res.status(c).json({error:m});
+const wrap=f=>(q,s,n)=>{try{f(q,s,n)}catch(e){console.error(e);err(s,500,'Something went wrong on the server.')}};
+const authm=(q,s,n)=>{const id=verify((q.headers.authorization||'').slice(7));const u=id&&db.prepare('SELECT id,name,email,role,department,expertise FROM users WHERE id=?').get(id);if(!u)return err(s,401,'Please sign in again.');q.user=u;n()};
+const need=(...r)=>(q,s,n)=>r.includes(q.user.role)||q.user.role==='admin'?n():err(s,403,'Your role cannot do this.');
+module.exports={fs,path,crypto,db,now,J,hash,check,sign,verify,audit,ROLES,err,wrap,authm,need,SECRET,PORT,express};

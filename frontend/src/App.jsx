@@ -1,0 +1,8 @@
+import {useEffect} from 'react';import {useDispatch,useSelector} from 'react-redux';import {Routes,Route,Navigate} from 'react-router-dom';
+import {fetchMe,logout} from './features/auth/authSlice';import Layout from './components/Layout';import Toasts from './components/Toasts';
+import LoginPage from './pages/LoginPage';import DashboardPage from './pages/DashboardPage';import CallsPage from './pages/CallsPage';import ProposalsPage from './pages/ProposalsPage';import ProposalDetailPage from './pages/ProposalDetailPage';import AnalyticsPage from './pages/AnalyticsPage';import AuditPage from './pages/AuditPage';
+export default function App(){const d=useDispatch(),{user,status}=useSelector(s=>s.auth);
+useEffect(()=>{d(fetchMe());const f=()=>d(logout());window.addEventListener('gf-logout',f);return()=>window.removeEventListener('gf-logout',f)},[d]);
+if(status==='loading')return <div className="pad"><div className="skel"/><div className="skel"/></div>;
+return <><Routes>{!user?<><Route path="/login" element={<LoginPage/>}/><Route path="*" element={<Navigate to="/login" replace/>}/></>:
+<Route element={<Layout/>}><Route index element={<DashboardPage/>}/><Route path="calls" element={<CallsPage/>}/><Route path="proposals" element={<ProposalsPage/>}/><Route path="proposals/:id" element={<ProposalDetailPage/>}/><Route path="analytics" element={<AnalyticsPage/>}/><Route path="audit" element={<AuditPage/>}/><Route path="*" element={<Navigate to="/" replace/>}/></Route>}</Routes><Toasts/></>}

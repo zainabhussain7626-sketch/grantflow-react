@@ -1,0 +1,10 @@
+import {useState} from 'react';import {useDispatch,useSelector} from 'react-redux';import {login,register} from '../features/auth/authSlice';
+export default function LoginPage(){const d=useDispatch(),[up,setUp]=useState(false),busy=useSelector(s=>s.auth.status==='busy');
+const go=e=>{e.preventDefault();const b=Object.fromEntries(new FormData(e.target));d(up?register(b):login(b))};
+return <section className="hero"><div className="l"><h1>Every grant, from first idea to final report.</h1><p>One place for funding calls, review, ethics approval, budgets and compliance, so nothing is missing when the auditors ask.</p>
+<div className="ledger"><div><span>Calls open this term</span><b>12</b></div><div><span>Proposals reviewed in under 14 days</span><b>86%</b></div><div><span>Ethics approvals on file</span><b>100%</b></div></div></div>
+<div className="r"><div className="card auth"><div className="tabs"><button className={!up?'on':''} onClick={()=>setUp(false)}>Sign in</button><button className={up?'on':''} onClick={()=>setUp(true)}>Create account</button></div>
+<form onSubmit={go} key={up}>{up&&<label>Full name<input name="name" required/></label>}<label>Email<input name="email" type="email" required autoComplete="email"/></label><label>Password<input name="password" type="password" required minLength={8}/></label>
+{up&&<><label>Role<select name="role"><option value="researcher">Researcher</option><option value="supervisor">Supervisor / department reviewer</option><option value="reviewer">Peer reviewer</option><option value="ethics">Ethics reviewer</option><option value="finance">Finance officer</option></select></label><label>Department<input name="department"/></label><label>Expertise keywords<input name="expertise" placeholder="climate, machine learning"/></label></>}
+<p><button className="btn" style={{width:'100%'}} disabled={busy}>{up?'Create account':'Sign in'}</button></p></form>
+{!up&&<p style={{fontSize:13,color:'var(--mut)'}}>Demo: admin@, researcher@, supervisor@, reviewer@, ethics@ or finance@grantflow.test with Passw0rd!</p>}</div></div></section>}

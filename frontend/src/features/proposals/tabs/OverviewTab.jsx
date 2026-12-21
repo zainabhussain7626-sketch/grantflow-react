@@ -1,0 +1,20 @@
+import {useState} from 'react';import {Pill} from '../../../components/ui';import {money} from '../../../utils/format';
+const F=({n,l,v,ta})=><label>{l}{ta?<textarea name={n} defaultValue={v}/>:<input name={n} defaultValue={v}/>}</label>;
+export default function OverviewTab({v,user,P,act,ask}){const {p,call,owner}=v,r=user.role,own=r==='researcher'||r==='admin',aw=['awarded','closed'].includes(p.status),edit=own&&['draft','revision'].includes(p.status);
+const [files,setFiles]=useState([]);
+const save=e=>{e.preventDefault();act(P,{method:'PUT',body:Object.fromEntries(new FormData(e.target))},'Draft saved')};
+const docs=e=>{e.preventDefault();const n=[...e.target.f.files].map(x=>x.name);if(!n.length)return;act(P,{method:'PUT',body:{docs:[...p.docs,...n]}},'Documents attached')};
+const team=e=>{e.preventDefault();act(P,{method:'PUT',body:{team:[...p.team,Object.fromEntries(new FormData(e.target))]}},'Member invited');e.target.reset()};
+const submit=async()=>{if(await ask('Submit for supervisor approval? You cannot edit while it is in review.'))act(P+'/submit',{},'Submitted for approval')};
+const approve=async()=>{if(await ask('Approve and send to reviewers?'))act(P+'/approve',{body:{}},'Approved')};
+const back=async()=>{const n=await ask('Return to the researcher?',[{name:'note',label:'What should change?',type:'textarea',required:true}]);if(n)act(P+'/approve',{body:{approve:false,note:n.note}},'Returned for revision')};
+const sim=async()=>{const x=await fetch('/api'+P+'/similarity',{headers:{Authorization:'Bearer '+localStorage.getItem('gf')}}).then(r=>r.json());await ask('Closest proposals (placeholder check): '+(x.matches?.map(m=>m.title+' '+m.similarity+'%').join('; ')||'none'))};
+const letter=async e=>{e.preventDefault();const t=await fetch('/api'+P+'/award-letter',{headers:{Authorization:'Bearer '+localStorage.getItem('gf')}}).then(r=>r.text());const w=window.open('','_blank');w.document.write(t);w.document.close()};
+return <><div className="two"><div className="card"><h3>Summary</h3><p><b>Lead:</b> {owner.name} {owner.department}</p><p><b>Call:</b> {call.title}</p><p><b>Status:</b> <Pill s={p.status}/>{p.note&&<><br/><i>{p.note}</i></>}</p>
+{aw&&<p><b>Awarded:</b> {money(p.awarded)} <a href="#" onClick={letter}>Award letter</a></p>}<h3>Team</h3>{p.team.length?p.team.map((t,i)=><div key={i}>{t.name}: {t.role}</div>):<p>No team members invited.</p>}</div>
+<div className="card">{edit?<form onSubmit={save}><F l="Title" n="title" v={p.title}/><F l="Abstract" n="abstract" v={p.abstract} ta/><F l="Objectives" n="objectives" v={p.objectives} ta/><F l="Methodology" n="methodology" v={p.methodology} ta/><F l="Timeline" n="timeline" v={p.timeline} ta/><F l="Expected outcomes" n="outcomes" v={p.outcomes} ta/><p><button className="btn">Save draft</button></p></form>
+:['abstract','objectives','methodology','timeline','outcomes'].map(k=><div key={k}><h3>{k[0].toUpperCase()+k.slice(1)}</h3><p>{p[k]}</p></div>)}</div></div>
+<div className="card"><h3>Documents</h3>{p.docs.length?p.docs.map((d,i)=><div key={i}>{d}</div>):<p>No documents yet.</p>}
+{edit&&<><form onSubmit={docs}><label>Add documents (CV, quotations, letters)<input type="file" name="f" multiple/></label><button className="btn alt sm">Attach</button></form>
+<form onSubmit={team} className="row"><input name="name" placeholder="Invite member by name" required style={{flex:2}}/><select name="role" style={{flex:1}}><option>co-investigator</option><option>research assistant</option><option>postdoc</option></select><button className="btn alt sm">Invite</button></form></>}</div>
+<div className="row">{edit&&<button className="btn gold" onClick={submit}>Check and submit</button>}{r==='supervisor'&&p.status==='pending_approval'&&<><button className="btn" onClick={approve}>Approve for review</button><button className="btn alt" onClick={back}>Return for revision</button></>}{['supervisor','reviewer','admin'].includes(r)&&<button className="btn alt" onClick={sim}>Similarity check</button>}</div></>}
